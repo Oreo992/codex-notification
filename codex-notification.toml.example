@@ -1,0 +1,17 @@
+# Codex 通知配置文件
+# 将此文件复制到 ~/.codex/codex-notification.toml 并填写你的配置
+#
+# 项目级配置：复制到 ./.codex/codex-notification.toml（优先于用户级）
+
+# ─── 微信推送（通过 xtuis.cn）────────────────────────────────────────────────
+# 获取 Token：https://xtuis.cn/ 微信扫码关注公众号
+wechat_token = ""
+wechat_enabled = true
+
+# ─── Bark iOS 推送 ──────────────────────��─────────────────────────────────────
+# 获取 URL：App Store 下载 Bark 应用 → 复制推送地址
+bark_url = ""
+bark_enabled = true
+bark_group = "Codex"
+# 铃声（可选）：alarm, anticipate, bell, birdsong, bloom, calypso, chime, choo...
+bark_sound = ""

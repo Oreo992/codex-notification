@@ -1,0 +1,31 @@
+# Codex 通知 Hook 配置示例
+# 将以下内容添加到 ~/.codex/config.toml 或项目的 .codex/config.toml
+#
+# 将 /path/to/notify.sh 替换为实际路径，例如：
+#   ~/.codex/scripts/notify.sh
+
+[hooks]
+
+# ─── 任务完成时通知 ───────────────────────────────────────────────────────────
+[[hooks.stop]]
+name = "notify-on-stop"
+command = ["bash", "/path/to/notify.sh"]
+async = true   # 异步执行，不阻塞 Codex
+
+# ─── Codex 内部通知事件 ───────────────────────────────────────────────────────
+[[hooks.notification]]
+name = "notify-on-notification"
+command = ["bash", "/path/to/notify.sh"]
+async = true
+
+# ─── 团队任务完成（多 Agent 场景）────────────────────────────────────────────
+[[hooks.task_completed]]
+name = "notify-on-task-completed"
+command = ["bash", "/path/to/notify.sh"]
+async = true
+
+# ─── 会话结束时通知（可选）────────────────────────────────────────────────────
+# [[hooks.session_end]]
+# name = "notify-on-session-end"
+# command = ["bash", "/path/to/notify.sh"]
+# async = true
