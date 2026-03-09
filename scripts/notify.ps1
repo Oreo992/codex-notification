@@ -1,197 +1,311 @@
-# Codex 通知 Hook 脚本（Windows PowerShell 合并版）
-# 同时支持微信和 Bark 推送，根据配置文件决定启用哪种方式
-#
-# 用法（在 .codex/config.toml 中配置，只需挂这一个脚本）:
-#   [[hooks.stop]]
-#   command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/path/to/notify.ps1"]
-#   async = true
-#
-#   [[hooks.notification]]
-#   command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/path/to/notify.ps1"]
-#   async = true
-#
-#   [[hooks.task_completed]]
-#   command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/path/to/notify.ps1"]
-#   async = true
-#
-# 配置文件路径（任选其一）:
-#   $HOME\.codex\codex-notification.toml         # 用户级（推荐）
-#   .\.codex\codex-notification.toml             # 项目级（优先）
-
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 
-# ─── 配置加载 ─────────────────────────────────────────────────────────────────
+function Get-NotificationConfigPath {
+    $cwd = [System.Environment]::CurrentDirectory
 
-function Load-Config {
-    $configFile = $null
-
-    # 项目级配置（向上查找 .codex 目录）
-    $cwd = Get-Location
-    for ($i = 0; $i -lt 8; $i++) {
-        $candidate = Join-Path $cwd ".codex\codex-notification.toml"
-        if (Test-Path $candidate) {
-            $configFile = $candidate
-            break
-        }
-        $parent = Split-Path $cwd -Parent
-        if ($parent -eq $cwd) { break }
-        $cwd = $parent
-    }
-
-    # 用户级配置
-    if (-not $configFile) {
-        $userConfig = Join-Path $HOME ".codex\codex-notification.toml"
-        if (Test-Path $userConfig) {
-            $configFile = $userConfig
-        }
-    }
-
-    $config = @{}
-    if ($configFile) {
-        Get-Content $configFile -Encoding UTF8 | ForEach-Object {
-            $line = $_.Trim()
-            if ($line -and -not $line.StartsWith('#') -and $line -match '^(\w+)\s*=\s*(.+)$') {
-                $key = $matches[1].Trim()
-                $value = $matches[2].Trim().Trim('"').Trim("'")
-                $config[$key] = $value
+    if ($cwd) {
+        for ($i = 0; $i -lt 8; $i++) {
+            $candidate = Join-Path $cwd ".codex\codex-notification.toml"
+            if (Test-Path $candidate) {
+                return $candidate
             }
+
+            $parent = Split-Path $cwd -Parent
+            if (-not $parent -or $parent -eq $cwd) {
+                break
+            }
+            $cwd = $parent
+        }
+    }
+
+    $userConfig = Join-Path $HOME ".codex\codex-notification.toml"
+    if (Test-Path $userConfig) {
+        return $userConfig
+    }
+
+    return $null
+}
+
+function Load-NotificationConfig {
+    $configPath = Get-NotificationConfigPath
+    $config = @{}
+
+    if (-not $configPath) {
+        return $config
+    }
+
+    foreach ($lineText in Get-Content $configPath -Encoding UTF8) {
+        $line = $lineText.Trim()
+        if (-not $line -or $line.StartsWith("#")) {
+            continue
+        }
+
+        if ($line -match '^([A-Za-z0-9_]+)\s*=\s*(.+)$') {
+            $key = $matches[1]
+            $rawValue = $matches[2].Trim()
+
+            if ($rawValue.StartsWith('"') -and $rawValue.EndsWith('"')) {
+                $value = $rawValue.Substring(1, $rawValue.Length - 2)
+            } elseif ($rawValue.StartsWith("'") -and $rawValue.EndsWith("'")) {
+                $value = $rawValue.Substring(1, $rawValue.Length - 2)
+            } else {
+                $value = $rawValue
+            }
+
+            $config[$key] = $value
         }
     }
 
     return $config
 }
 
-# ─── Payload 解析 ─────────────────────────────────────────────────────────────
+function Get-PayloadText {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Payload,
+        [string]$PropertyName
+    )
 
-function Parse-Payload {
-    param([object]$Payload)
-
-    $event = $Payload.hook_event_name
-
-    switch ($event) {
-        'Notification' {
-            $title = if ($Payload.title) { $Payload.title } else { 'Codex' }
-            $message = if ($Payload.message) { $Payload.message } else { '' }
-        }
-        'Stop' {
-            $title = 'Codex 任务完成'
-            $lastMsg = if ($Payload.last_assistant_message) { $Payload.last_assistant_message } else { '' }
-            # 截取最后 200 个字符
-            $message = if ($lastMsg.Length -gt 200) { $lastMsg.Substring($lastMsg.Length - 200) } else { $lastMsg }
-        }
-        'TaskCompleted' {
-            $title = if ($Payload.task_subject) { $Payload.task_subject } else { '任务完成' }
-            $message = if ($Payload.task_description) { $Payload.task_description } else { '' }
-            $teammate = if ($Payload.teammate_name) { $Payload.teammate_name } else { '' }
-            if ($teammate) { $message = "[$teammate] $message" }
-        }
-        'SessionStart' {
-            $title = 'Codex 会话开始'
-            $message = if ($Payload.source) { $Payload.source } else { '' }
-        }
-        'SessionEnd' {
-            $title = 'Codex 会话结束'
-            $message = if ($Payload.reason) { $Payload.reason } else { '' }
-        }
-        default {
-            $title = 'Codex 通知'
-            $message = ''
+    if ($Payload.PSObject.Properties.Name -contains $PropertyName) {
+        $value = $Payload.$PropertyName
+        if ($null -ne $value) {
+            return [string]$value
         }
     }
 
-    return @{ Title = $title.Trim(); Message = $message.Trim() }
+    return ""
 }
 
-# ─── 微信推送 ─────────────────────────────────────────────────────────────────
+function Get-ConfigValue {
+    param(
+        [Parameter(Mandatory = $true)]
+        [hashtable]$Config,
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [string]$Default = ""
+    )
+
+    if ($Config.ContainsKey($Name)) {
+        return [string]$Config[$Name]
+    }
+
+    return $Default
+}
+
+function Test-ConfigBool {
+    param(
+        [string]$Value,
+        [bool]$Default = $false
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return $Default
+    }
+
+    switch ($Value.Trim().ToLowerInvariant()) {
+        "1" { return $true }
+        "true" { return $true }
+        "yes" { return $true }
+        "on" { return $true }
+        "0" { return $false }
+        "false" { return $false }
+        "no" { return $false }
+        "off" { return $false }
+        default { return $Default }
+    }
+}
+
+function Parse-Payload {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$Payload
+    )
+
+    $eventName = Get-PayloadText -Payload $Payload -PropertyName "hook_event_name"
+
+    switch ($eventName) {
+        "Notification" {
+            $title = Get-PayloadText -Payload $Payload -PropertyName "title"
+            if (-not $title) {
+                $title = "Codex"
+            }
+            $message = Get-PayloadText -Payload $Payload -PropertyName "message"
+        }
+        "Stop" {
+            $title = "Codex task completed"
+            $message = Get-PayloadText -Payload $Payload -PropertyName "last_assistant_message"
+            if ($message.Length -gt 200) {
+                $message = $message.Substring($message.Length - 200)
+            }
+        }
+        "TaskCompleted" {
+            $title = Get-PayloadText -Payload $Payload -PropertyName "task_subject"
+            if (-not $title) {
+                $title = "Task completed"
+            }
+            $message = Get-PayloadText -Payload $Payload -PropertyName "task_description"
+            $teammate = Get-PayloadText -Payload $Payload -PropertyName "teammate_name"
+            if ($teammate) {
+                $message = "[$teammate] $message".Trim()
+            }
+        }
+        "SessionStart" {
+            $title = "Codex session started"
+            $message = Get-PayloadText -Payload $Payload -PropertyName "source"
+        }
+        "SessionEnd" {
+            $title = "Codex session ended"
+            $message = Get-PayloadText -Payload $Payload -PropertyName "reason"
+        }
+        default {
+            $title = "Codex notification"
+            $message = ""
+        }
+    }
+
+    return @{
+        Title = $title.Trim()
+        Message = $message.Trim()
+    }
+}
+
+function Show-LocalNotification {
+    param(
+        [string]$Title,
+        [string]$Message,
+        [int]$TimeoutMs
+    )
+
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+
+        $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
+        $notifyIcon.Icon = [System.Drawing.SystemIcons]::Information
+        $notifyIcon.BalloonTipTitle = if ($Title) { $Title } else { "Codex" }
+        $notifyIcon.BalloonTipText = if ($Message) { $Message } else { "Codex notification" }
+        $notifyIcon.Visible = $true
+        $notifyIcon.ShowBalloonTip($TimeoutMs)
+        Start-Sleep -Milliseconds ([Math]::Max($TimeoutMs, 3000))
+        $notifyIcon.Dispose()
+        Write-Host "[codex-notify] Local desktop notification sent: $Title"
+        return $true
+    } catch {
+        Write-Host "[codex-notify] Local desktop notification failed: $($_.Exception.Message)"
+        return $false
+    }
+}
 
 function Send-Wechat {
-    param([string]$Token, [string]$Title, [string]$Desp)
+    param(
+        [string]$Token,
+        [string]$Title,
+        [string]$Body
+    )
 
     $baseUrl = "https://wx.xtuis.cn/$Token.send"
     $params = @("text=$([System.Uri]::EscapeDataString($Title))")
-    if ($Desp) {
-        $params += "desp=$([System.Uri]::EscapeDataString($Desp))"
+    if ($Body) {
+        $params += "desp=$([System.Uri]::EscapeDataString($Body))"
     }
-    $url = $baseUrl + '?' + ($params -join '&')
+    $url = $baseUrl + "?" + ($params -join "&")
 
     try {
-        $response = Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 10
-        Write-Host "[codex-notify] 微信推送成功: $Title"
+        Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 10 | Out-Null
+        Write-Host "[codex-notify] WeChat notification sent: $Title"
         return $true
     } catch {
-        Write-Host "[codex-notify] 微信推送失败: $_"
+        Write-Host "[codex-notify] WeChat notification failed: $($_.Exception.Message)"
         return $false
     }
 }
 
-# ─── Bark 推送 ────────────────────────────────────────────────────────────────
-
 function Send-Bark {
-    param([string]$BarkUrl, [string]$Title, [string]$Message, [string]$Group, [string]$Sound)
+    param(
+        [string]$BarkUrl,
+        [string]$Title,
+        [string]$Message,
+        [string]$Group,
+        [string]$Sound
+    )
 
-    $BarkUrl = $BarkUrl.TrimEnd('/')
+    $trimmedUrl = $BarkUrl.TrimEnd("/")
     $encodedTitle = [System.Uri]::EscapeDataString($Title)
+    $url = "$trimmedUrl/$encodedTitle"
 
     if ($Message) {
         $encodedMessage = [System.Uri]::EscapeDataString($Message)
-        $url = "$BarkUrl/$encodedTitle/$encodedMessage"
-    } else {
-        $url = "$BarkUrl/$encodedTitle"
+        $url = "$url/$encodedMessage"
     }
 
     $queryParams = @()
-    if ($Group) { $queryParams += "group=$([System.Uri]::EscapeDataString($Group))" }
-    if ($Sound) { $queryParams += "sound=$([System.Uri]::EscapeDataString($Sound))" }
-    if ($queryParams) { $url += '?' + ($queryParams -join '&') }
+    if ($Group) {
+        $queryParams += "group=$([System.Uri]::EscapeDataString($Group))"
+    }
+    if ($Sound) {
+        $queryParams += "sound=$([System.Uri]::EscapeDataString($Sound))"
+    }
+    if ($queryParams.Count -gt 0) {
+        $url += "?" + ($queryParams -join "&")
+    }
 
     try {
-        $response = Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 10
-        Write-Host "[codex-notify] Bark 推送成功: $Title"
+        Invoke-RestMethod -Uri $url -Method Get -TimeoutSec 10 | Out-Null
+        Write-Host "[codex-notify] Bark notification sent: $Title"
         return $true
     } catch {
-        Write-Host "[codex-notify] Bark 推送失败: $_"
+        Write-Host "[codex-notify] Bark notification failed: $($_.Exception.Message)"
         return $false
     }
 }
 
-# ─── 主逻辑 ───────────────────────────────────────────────────────────────────
-
-# 读取 Codex 传入的 stdin JSON
 $rawInput = [Console]::In.ReadToEnd()
 
 try {
-    $payload = $rawInput | ConvertFrom-Json
+    $payload = if ($rawInput.Trim()) {
+        $rawInput | ConvertFrom-Json
+    } else {
+        [PSCustomObject]@{}
+    }
 } catch {
     $payload = [PSCustomObject]@{}
 }
 
-$config = Load-Config
+$config = Load-NotificationConfig
 $parsed = Parse-Payload -Payload $payload
+
+$localEnabled = Test-ConfigBool -Value (Get-ConfigValue -Config $config -Name "local_enabled" -Default "true") -Default $true
+$localTimeoutMsValue = Get-ConfigValue -Config $config -Name "local_timeout_ms" -Default "5000"
+$localTimeoutMs = 5000
+[void][int]::TryParse($localTimeoutMsValue, [ref]$localTimeoutMs)
+if ($localTimeoutMs -lt 1000) {
+    $localTimeoutMs = 1000
+}
+
+$wechatToken = Get-ConfigValue -Config $config -Name "wechat_token"
+$wechatEnabled = Test-ConfigBool -Value (Get-ConfigValue -Config $config -Name "wechat_enabled" -Default "true") -Default $true
+$barkUrl = Get-ConfigValue -Config $config -Name "bark_url"
+$barkEnabled = Test-ConfigBool -Value (Get-ConfigValue -Config $config -Name "bark_enabled" -Default "true") -Default $true
+$barkGroup = Get-ConfigValue -Config $config -Name "bark_group" -Default "Codex"
+$barkSound = Get-ConfigValue -Config $config -Name "bark_sound"
 
 $sent = $false
 
-# 微信推送
-$wechatToken = if ($config['wechat_token']) { $config['wechat_token'] } else { '' }
-$wechatEnabled = if ($config['wechat_enabled']) { $config['wechat_enabled'] } else { 'true' }
-
-if ($wechatToken -and $wechatEnabled -notin @('false', '0', 'no')) {
-    $sent = Send-Wechat -Token $wechatToken -Title $parsed.Title -Desp $parsed.Message
+if ($localEnabled) {
+    $sent = (Show-LocalNotification -Title $parsed.Title -Message $parsed.Message -TimeoutMs $localTimeoutMs) -or $sent
 }
 
-# Bark 推送
-$barkUrl = if ($config['bark_url']) { $config['bark_url'] } else { '' }
-$barkEnabled = if ($config['bark_enabled']) { $config['bark_enabled'] } else { 'true' }
-$barkGroup = if ($config['bark_group']) { $config['bark_group'] } else { 'Codex' }
-$barkSound = if ($config['bark_sound']) { $config['bark_sound'] } else { '' }
-
-if ($barkUrl -and $barkEnabled -notin @('false', '0', 'no')) {
-    $sent = Send-Bark -BarkUrl $barkUrl -Title $parsed.Title -Message $parsed.Message -Group $barkGroup -Sound $barkSound
+if ($wechatToken -and $wechatEnabled) {
+    $sent = (Send-Wechat -Token $wechatToken -Title $parsed.Title -Body $parsed.Message) -or $sent
 }
 
-if (-not $sent -and -not $wechatToken -and -not $barkUrl) {
-    Write-Host "[codex-notify] 未配置通知方式，请创建 $HOME\.codex\codex-notification.toml"
+if ($barkUrl -and $barkEnabled) {
+    $sent = (Send-Bark -BarkUrl $barkUrl -Title $parsed.Title -Message $parsed.Message -Group $barkGroup -Sound $barkSound) -or $sent
 }
 
-# 返回空 JSON，不阻塞 Codex
-Write-Output '{}'
+if (-not $sent) {
+    Write-Host "[codex-notify] No notification channel succeeded."
+}
+
+Write-Output "{}"

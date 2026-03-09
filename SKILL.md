@@ -9,7 +9,7 @@ description: |
 
 # Codex Notification Configuration and Usage
 
-This skill helps configure and send push notifications (WeChat / Bark) for Codex CLI.
+This skill helps configure and send push notifications (WeChat / Bark / local desktop) for Codex CLI.
 
 ## Configuration Files
 
@@ -20,6 +20,8 @@ This skill helps configure and send push notifications (WeChat / Bark) for Codex
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
+| `local_enabled` | boolean | true | Enable Windows local desktop notification (notify.ps1 only) |
+| `local_timeout_ms` | int | 5000 | Desktop notification display duration in ms (min 1000) |
 | `wechat_token` | string | empty | WeChat Token from https://xtuis.cn/ |
 | `wechat_enabled` | boolean | true | Enable WeChat push |
 | `bark_url` | string | empty | Bark push URL, e.g. `https://api.day.app/your-key` |
@@ -29,6 +31,8 @@ This skill helps configure and send push notifications (WeChat / Bark) for Codex
 
 Config file format:
 ```toml
+local_enabled = true
+local_timeout_ms = 5000
 wechat_token = "your-token"
 wechat_enabled = true
 bark_url = "https://api.day.app/your-key"

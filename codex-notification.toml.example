@@ -3,6 +3,10 @@
 #
 # 项目级配置：复制到 ./.codex/codex-notification.toml（优先于用户级）
 
+# ─── Windows 本地桌面通知 ─────────────────────────────────────────────────────
+local_enabled = true
+local_timeout_ms = 5000
+
 # ─── 微信推送（通过 xtuis.cn）────────────────────────────────────────────────
 # 获取 Token：https://xtuis.cn/ 微信扫码关注公众号
 wechat_token = ""

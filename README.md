@@ -132,6 +132,8 @@ AI 会自动：
 
 | 配置项 | 类型 | 默认 | 说明 |
 |--------|------|------|------|
+| `local_enabled` | bool | true | 是否启用 Windows 本地桌面通知（仅 notify.ps1） |
+| `local_timeout_ms` | int | 5000 | 桌面通知显示时长（毫秒，最小 1000） |
 | `wechat_token` | string | 空 | xtuis.cn 微信 Token |
 | `wechat_enabled` | bool | true | 是否启用微信推送 |
 | `bark_url` | string | 空 | Bark 推送 URL |
